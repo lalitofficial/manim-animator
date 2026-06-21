@@ -41,29 +41,58 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const errors = [];
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
 
-  await page.goto(URL_BASE + '/studio/', { waitUntil: 'networkidle2', timeout: 30000 });
+  await page.goto(URL_BASE + '/studio/#/board', { waitUntil: 'networkidle2', timeout: 30000 });
 
-  const clickChip = async (text) => {
-    for (const el of await page.$$('button.chip')) {
-      if ((await page.evaluate((e) => e.textContent.trim(), el)) === text) {
-        await el.click();
+  const clickByText = async (selector, text) =>
+    page.evaluate(
+      ({ selector, text }) => {
+        const wanted = text.toLowerCase();
+        const el = [...document.querySelectorAll(selector)].find(
+          (node) => node.textContent.trim().toLowerCase() === wanted,
+        );
+        if (!el) return false;
+        el.click();
         return true;
-      }
-    }
-    return false;
-  };
-  await clickChip(style);
-  await clickChip(mode);
+      },
+      { selector, text },
+    );
+
+  const clickSegmentInRow = async (label, value) =>
+    page.evaluate(
+      ({ label, value }) => {
+        const row = [...document.querySelectorAll('.row')].find(
+          (node) => node.querySelector('.key')?.textContent.trim().toLowerCase() === label.toLowerCase(),
+        );
+        const btn = row
+          ? [...row.querySelectorAll('button')].find(
+              (node) => node.textContent.trim().toLowerCase() === value.toLowerCase(),
+            )
+          : null;
+        if (!btn) return false;
+        btn.click();
+        return true;
+      },
+      { label, value },
+    );
+
+  await clickByText('button.mode', mode);
+  await clickSegmentInRow('Style', style);
   // Set the topic ROBUSTLY (set value + dispatch input so Svelte's bind:value updates), then ENTER
-  // fires go() — the Teach button is disabled while a chip-triggered DEFAULT lesson plays, so
-  // clicking it silently captured the default topic instead of ours.
-  const inp = await page.$('input[placeholder="Type a topic…"]');
+  // fires go().
+  const inputSelector =
+    'input[placeholder="What should the board teach?"], input[placeholder="Type a topic..."], input[placeholder="Type a topic…"]';
+  const inp = await page.$(inputSelector);
+  if (!inp) throw new Error('topic input not found');
   await inp.focus();
-  await page.evaluate((t) => {
-    const el = document.querySelector('input[placeholder="Type a topic…"]');
-    el.value = t;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, topic);
+  await page.evaluate(
+    (t, selector) => {
+      const el = document.querySelector(selector);
+      el.value = t;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    topic,
+    inputSelector,
+  );
   await page.keyboard.press('Enter');
   await sleep(900); // let the abort+restart settle so we record THIS topic
 
@@ -71,7 +100,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // video doesn't open on a blank board).
   const boardEls = () =>
     page.evaluate(() => {
-      const s = document.querySelector('.board-wrap svg');
+      const s = document.querySelector('svg[aria-label="Animated lesson board"]');
       return s ? s.querySelectorAll('path,polyline,circle,rect,g,image,text').length : 0;
     });
   const t0 = Date.now();
@@ -83,14 +112,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(400);
   }
 
-  // Crop to the board + CAPTION region (.board-wrap holds the svg AND the caption line), so the
+  // Crop to the board + CAPTION region (.board-panel holds the svg AND the caption line), so the
   // recorded video shows the narration too — the truest record of the actual output.
   const crop = await page.evaluate(() => {
-    const s = document.querySelector('.board-wrap');
+    const s = document.querySelector('.board-panel');
     if (!s) return null;
     const r = s.getBoundingClientRect();
-    const even = (n) => Math.max(2, Math.round(n / 2) * 2); // ffmpeg wants even dimensions
-    return { x: Math.round(r.x), y: Math.round(r.y), width: even(r.width), height: even(r.height) };
+    const evenFloor = (n) => Math.max(2, Math.floor(n / 2) * 2); // ffmpeg wants even dimensions
+    const x = Math.max(0, Math.floor(r.x));
+    const y = Math.max(0, Math.floor(r.y));
+    return {
+      x,
+      y,
+      width: evenFloor(Math.min(r.width, window.innerWidth - x)),
+      height: evenFloor(Math.min(r.height, window.innerHeight - y)),
+    };
   });
 
   const tmp = out.replace(/\.(mp4|webm)$/i, '') + '.rec.webm';
@@ -102,12 +138,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     recorder = await page.screencast({ path: tmp });
   }
 
-  // Record until the lesson finishes (Teach button stops showing "Teaching…") or the cap.
+  // Record until the lesson finishes or the cap.
   const recStart = Date.now();
   const stillPlaying = async () =>
-    (await page.$$eval('button.primary', (els) => els.map((e) => e.textContent.trim()))).includes(
-      'Teaching…'
-    );
+    page.evaluate(() => !!document.querySelector('.board-panel .pill.hot'));
   await sleep(1500);
   while (await stillPlaying()) {
     if (Date.now() - recStart > maxMs) break;

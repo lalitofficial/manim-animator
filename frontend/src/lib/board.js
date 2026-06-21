@@ -4,6 +4,8 @@
 // entrance + ambient motion and a camera that pans/zooms to follow the lesson.
 // Style is carried by the `start` event; cancellation is clean (abort signal).
 
+import { sfx } from '../../../board/sfx.js'; // shared sound module (one source for both boards)
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PX = 64; // px per board unit
 const DRAW_SPEED = 520; // px/sec pen reveal
@@ -154,6 +156,13 @@ async function drawOp(svg, defs, op, toPx, pacing, cartoon, signal) {
   const opColor = op.color; // placeholders are now designed concept cards, not dimmed boxes
   const entrance = cartoon ? op.entrance || 'draw' : 'draw';
   let maxMs = 220;
+
+  if (!prev) {
+    // a subtle cue as each NEW op appears (skip re-poses) — same as the vanilla board
+    if (op.kind === 'connector') sfx.connect();
+    else if (entrance === 'draw') sfx.draw();
+    else sfx.pop();
+  }
 
   const els = [];
   for (const stroke of op.strokes) {
@@ -448,6 +457,7 @@ export async function playTimeline(svg, timeline, onEvent, signal) {
   let camSeq = 0;
 
   const meta = timeline.meta || {};
+  sfx.unlock(); // play was triggered by a user click — start/resume the AudioContext
   onEvent?.({ type: 'start', ...meta });
   if (meta.board) {
     pacing = meta.pacing || pacing;
@@ -502,6 +512,7 @@ export async function playTimeline(svg, timeline, onEvent, signal) {
       return pr;
     }
     if (ev.type === 'clear') {
+      sfx.clear();
       return (async () => {
         await sleep(750, signal);
         defs = clearBoard(svg);
@@ -560,6 +571,7 @@ export async function playTimeline(svg, timeline, onEvent, signal) {
       if (p) await p;
     }
   }
+  sfx.done(); // a gentle chime as the lesson ends
   onEvent?.({ type: 'done', summary: meta.done });
 }
 

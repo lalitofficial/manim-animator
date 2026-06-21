@@ -1,8 +1,15 @@
 <script>
   import { onDestroy, onMount } from 'svelte';
   import { caption, error, go, hasRun, playing, runLabel, setBoardElement, topic } from '../lib/workspaceStore.js';
+  import { sfx } from '../../../board/sfx.js';
 
   let svgEl;
+  let muted = sfx.isMuted();
+  function toggleSfx() {
+    sfx.unlock();
+    sfx.setMuted(!muted);
+    muted = sfx.isMuted();
+  }
 
   onMount(() => {
     setBoardElement(svgEl);
@@ -17,6 +24,11 @@
   <div class="panel-bar">
     <div class="state">{$playing ? $runLabel : 'Ready'}</div>
     <div class="pill" class:hot={$playing}>{$playing ? 'running' : 'idle'}</div>
+    <button
+      class="sfx-toggle"
+      on:click={toggleSfx}
+      title="Toggle sound effects"
+      aria-label="Toggle sound effects">{muted ? '🔇' : '🔊'}</button>
   </div>
 
   <div class="stage">
@@ -86,6 +98,16 @@
   .pill.hot {
     background: var(--success-container);
     color: var(--success);
+  }
+  .sfx-toggle {
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-size: 14px;
+    line-height: 1.4;
+    cursor: pointer;
   }
   .stage {
     position: relative;
